@@ -1,0 +1,25 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# C / C++ build artifacts
+*.o
+*.out
+*.exe
+build/
+.pio/
+
+# Raw captures & local archives (do not commit personal HCI logs)
+*.cfa
+*.log
+*.zip

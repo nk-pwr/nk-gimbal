@@ -1,0 +1,26 @@
+name: Protocol Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-python-and-cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run Python protocol tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build and run C++ header tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Icpp tests/test_cpp_header.cpp -o /tmp/test_cpp_header
+          /tmp/test_cpp_header
