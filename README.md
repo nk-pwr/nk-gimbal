@@ -1,125 +1,47 @@
-# NᵏGimbal (`nk-gimbal`)
+# NᵏGimbal · 无线云台与跟焦 BLE 控制协议
 
-> **Open-source BLE control protocol & lightweight C++/Python builders for 3-axis camera gimbals and focus motors.**  
-> Part of the **Nᵏ** hardware ecosystem (alongside **NᵏFOCut**).
+> **开源协议**：全项目采用 **MIT** 协议开源（见 [`LICENSE`](./LICENSE)），与 **NᵏFOCut** 同属 **Nᵏ** 开源硬件生态。
+> **使用原则**：纯无线 BLE 明文直控（写入特征值 `0000fff5-0000-1000-8000-00805f9b34fb`），无需 CAN 转接硬件与额外供电；C++ 单头文件与 Python 模块均零依赖、开箱即用。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+基于 **978 帧真实蓝牙 HCI 抓包** 逆向解析并 100% 通过 CRC-8 / CRC-16 校验的轻量级云台与跟焦协议库（已在 RS 2 + 一代跟焦电机实测验证），支持：
 
-[简体中文](README.zh-CN.md)
+- **跟焦电机 `0–4095` 绝对位置直驱（`0x04 / 0x2F`，~20 Hz）**：
+  - 实测有效行程 `20`（`0x0014`）~ `4103`（`0x1007`），可直接对接 LiDAR 测距、AI 视觉追踪或 **NᵏFOCut** 旋钮/飞轮插值直驱，无需开环积分。
+- **三轴云台虚拟摇杆速度控制（`0x04 / 0x01`，~5 Hz）**：
+  - 支持 Pitch / Roll / Yaw 三轴独立速度控制（静止中位 `1024`，实测范围 `625 ~ 1422`），松手回中即停。
+- **一键回中与保活心跳**：
+  - **一键回中（`0x04 / 0x4C`）**：15 字节短帧快速触发云台回中。
+  - **保活心跳（`0x04 / 0x12`，1 Hz）**：维持 BLE 控制会话长期在线。
+- **双语言零依赖实现（C++17 + Python 3）**：
+  - 提供嵌入式单头文件（`cpp/nk_gimbal_ble.h`，`namespace nk_gimbal`）与纯 Python 构造器（`python/nk_gimbal_ble.py`），内置与抓包逐字节一致的单元测试。
 
----
+## 目录地图
 
-## Why NᵏGimbal?
+| 目录 | 放什么 | 是否进 Git |
+|---|---|---|
+| `cpp/` | `nk_gimbal_ble.h`（ESP32 / 嵌入式 C++ 单头文件协议库，零外部依赖） | 是 |
+| `python/` | `nk_gimbal_ble.py`（纯 Python 协议帧构造与 CRC-8 / CRC-16 校验模块） | 是 |
+| `docs/` | `protocol.md`（DUML v1 帧结构、校验多项式与实测 HEX 测试向量） | 是 |
+| `tests/` | `test_protocol.py`（Python 单元测试）与 `test_cpp_header.cpp`（C++ 字节级断言测试） | 是 |
+| `.github/workflows/` | `test.yml`（GitHub Actions 自动跑 Python 与 C++ 协议测试） | 是 |
+| 原始抓包与压缩包 | 本地 `*.cfa`、`*.log`、`*.zip` | **否**（`.gitignore` 屏蔽） |
 
-Most open-source gimbal control projects rely on a **wired 1 Mbps CAN bus** (requiring custom cables, CAN transceivers, and external power), or focus on browser-only dashboards.
+## 常用入口
 
-**NᵏGimbal** provides a **pure wireless BLE** solution verified against 978 real-world HCI capture frames (100% CRC-8 & CRC-16 verified, unencrypted GATT link):
+- **C++ 单头文件库**：`cpp/nk_gimbal_ble.h`
+- **Python 协议库**：`python/nk_gimbal_ble.py`
+- **完整协议文档**：`docs/protocol.md`
+- **Python 单元测试**：`tests/test_protocol.py`
+- **C++ 编译测试**：`tests/test_cpp_header.cpp`
 
-- **Zero extra hardware**: Connect directly from ESP32, macOS, Linux, Windows, or mobile over Bluetooth Low Energy.
-- **Gimbal + Focus Motor in one protocol**:
-  - 3-axis virtual joystick speed control (`Pitch / Roll / Yaw`)
-  - One-key gimbal recenter
-  - **Focus motor absolute position control (`0–4095`)** — ideal for LiDAR, AI vision tracking, or wireless follow-focus integration
-  - Keep-alive heartbeat frame
-- **Zero-dependency builders**:
-  - Single-header **C++** (`cpp/nk_gimbal_ble.h`) for ESP32-S3 / embedded MCUs
-  - Pure **Python** (`python/nk_gimbal_ble.py`) with byte-for-byte self-tests
-
----
-
-## Tested Hardware Compatibility
-
-| Device | Connection | Focus Motor | Status |
-| :--- | :--- | :--- | :--- |
-| **RS 2** | BLE (Unencrypted GATT `0000fff5`) | 1st-Gen Focus Motor | **Verified (978/978 frames)** |
-| **RS 3 / RS 3 Pro / RS 4** | BLE | Focus Motor | *Community testing welcome (PRs / Issues)* |
-
----
-
-## Protocol Quick Reference
-
-- **BLE Write Characteristic UUID**: `0000fff5-0000-1000-8000-00805f9b34fb` (`Write Without Response`)
-- **BLE Notify Handle**: `0x0010` (`0000fff4-0000-1000-8000-00805f9b34fb`)
-- **Frame Format (DUML v1)**:
-  ```text
-  [0x55] [LEN_L] [LEN_H_VER] [CRC8] [SRC] [DST] [SEQ_L] [SEQ_H] [CMD_TYPE] [CMD_SET] [CMD_ID] [PAYLOAD...] [CRC16_L] [CRC16_H]
-  ```
-- **Checksums**:
-  - `CRC-8`: `init = 0x77`, reflected poly `0x8C` (covers first 3 bytes)
-  - `CRC-16`: `init = 0x3692`, reflected poly `0x8408` (covers all bytes before CRC-16, little-endian)
-
-| Command | Length | Rate | `DST` | `CmdType / Set / ID` | Notes |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Focus Motor Position** | 18 B | ~20 Hz | `0xDF` | `0x00 / 0x04 / 0x2F` | `pos` uint16 LE (`0..4095`, observed `20..4103`) |
-| **3-Axis Virtual Joystick** | 22 B | ~5 Hz | `0x04` | `0x40 / 0x04 / 0x01` | `Pitch / Roll / Yaw` uint16 LE (neutral = `1024`) |
-| **Recenter Gimbal** | 15 B | On demand | `0x04` | `0x40 / 0x04 / 0x4C` | Payload `FE 01` |
-| **Keep-Alive Heartbeat** | 33 B | 1 Hz | `0xE5` | `0x00 / 0x04 / 0x12` | Maintains active control session |
-
-For full byte-level documentation and captured test vectors, see [docs/protocol.md](docs/protocol.md).
-
----
-
-## Quick Start
-
-### Python
-
-```python
-from python.nk_gimbal_ble import (
-    build_focus_pos_frame,
-    build_gimbal_joystick_frame,
-    build_recenter_frame,
-    build_heartbeat_frame,
-)
-
-# Move focus motor to position 941 (range: 0..4095)
-frame_focus = build_focus_pos_frame(pos=941, seq=1)
-
-# Pan right (neutral=1024)
-frame_pan = build_gimbal_joystick_frame(pitch=1024, roll=1024, yaw=1300, seq=2)
-
-# Recenter gimbal
-frame_recenter = build_recenter_frame(seq=3)
-```
-
-Run built-in unit tests:
+## 常用命令
 
 ```bash
-python3 tests/test_protocol.py
+# 1. 运行 Python 协议单元测试（7 项用例）
+python3 -m unittest discover -s tests -v
+
+# 2. 编译并运行 C++ 单头文件字节级断言测试
+g++ -std=c++17 -Wall -Wextra -Werror -Icpp tests/test_cpp_header.cpp -o /tmp/test_cpp_header && /tmp/test_cpp_header
 ```
 
-### C++ (ESP32 / Arduino / PlatformIO)
-
-Copy `cpp/nk_gimbal_ble.h` into your project:
-
-```cpp
-#include "nk_gimbal_ble.h"
-
-uint8_t buf[64];
-uint16_t seq = 1;
-
-// Build 18-byte focus motor absolute position frame
-size_t len = nk_gimbal::build_focus_pos(buf, 2048, seq++);
-// Send `buf` (len bytes) via BLE Write Without Response to UUID 0000fff5-...
-```
-
----
-
-## Roadmap
-
-- [ ] Python `bleak` live control example
-- [ ] ESP32 NimBLE live control example
-- [ ] Decode Notify (`0x0010`) telemetry frames (battery, attitude angles, focus motor feedback)
-- [ ] Compatibility matrix for newer 3-axis gimbals (RS 3 / RS 3 Mini / RS 4)
-- [ ] Integration bridge for **NᵏFOCut** hardware controller
-
----
-
-## Disclaimer
-
-This project is an independent, unofficial open-source reverse-engineering effort created for educational, research, and personal hardware prototyping purposes. It is **not** affiliated with, endorsed by, or sponsored by any gimbal manufacturer. All product names and trademarks mentioned for compatibility reference belong to their respective owners.
-
-Always calibrate your focus motor end-stops on the gimbal before sending automated position commands to avoid mechanical damage.
-
-## License
-
-[MIT License](LICENSE)
+> **兼容性与免责声明**：本仓库为个人独立逆向研究成果，仅供学习、研究与个人 DIY 硬件开发使用，与任何云台厂商均无官方关联；文中提及的设备型号仅用于说明实测兼容性（RS 2 + 一代跟焦电机），相关商标归各自权利人所有。向跟焦电机发送绝对位置指令前请先在云台端完成行程校准。
